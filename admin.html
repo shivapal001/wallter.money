@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WALLTER — Admin Panel</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+<script type="module">
+import { initializeApp }                          from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, doc, getDoc, setDoc,
+         updateDoc, collection, addDoc, getDocs,
+         query, orderBy, limit, deleteDoc,
+         serverTimestamp, arrayUnion }            from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey:            "AIzaSyDyMvdCqohpoH1DIh_3RHef9WaVFzranlI",
+  authDomain:        "wallter-5bdff.firebaseapp.com",
+  projectId:         "wallter-5bdff",
+  storageBucket:     "wallter-5bdff.firebasestorage.app",
+  messagingSenderId: "24555418348",
+  appId:             "1:24555418348:web:3da4fa61d12c0b0413ebc9",
+};
+const app = initializeApp(firebaseConfig);
+const db  = getFirestore(app);
+
+// ─── Admin Firebase helpers ───
+window.fbAdmin = {
+  getAllUsers: async()=>{
+    const snap=await getDocs(collection(db,'users'));
+    return snap.docs.map(d=>({uid:d.id,...d.data()}));
+  },
+  getUser: async(uid)=>{
+    const snap=await getDoc(doc(db,'users',uid));
+    return snap.exists()?snap.data():null;
+  },
+  saveUser: async(uid,data)=>{ await setDoc(doc(db,'users',uid),data,{merge:true}); },
+  deleteUser: async(uid)=>{ await deleteDoc(doc(db,'users',uid)); },
+  getSettings: async()=>{
+    const snap=await getDoc(doc(db,'admin','settings'));
+    return snap.exists()?snap.data():{};
+  },
+  saveSettings: async(data)=>{ await setDoc(doc(db,'admin','settings'),data,{merge:true}); },
+  getForced: async()=>{
+    const snap=await getDoc(doc(db,'admin','forced'));
+    return snap.exists()?snap.data():{};
+  },
+  saveForced: async(data)=>{ await setDoc(doc(db,'admin','forced'),data); },
+  getNotice: async()=>{
+    const snap=await getDoc(doc(db,'admin','notice'));
+    return snap.exists()?snap.data().text||'':'';
+  },
+  saveNotice: async(text)=>{ await setDoc(doc(db,'admin','notice'),{text}); },
+  getMaint: async()=>{
+    const snap=await getDoc(doc(db,'admin','maintenance'));
+    return snap.exists()?snap.data().on||false:false;
+  },
+  setMaint: async(on)=>{ await setDoc(doc(db,'admin','maintenance'),{on}); },
+  getWithdrawals: async()=>{
+    const snap=await getDocs(collection(db,'withdrawals'));
+    return snap.docs.map(d=>({id:d.id,...d.data()}));
+  },
+  updateWithdrawal: async(id,data)=>{ await updateDoc(doc(db,'withdrawals',id),data); },
+  getGameHistory: async(modeKey,n=50)=>{
+    const q=query(collection(db,'gameHistory',modeKey,'rounds'),orderBy('createdAt','desc'),limit(n));
+    const snap=await getDocs(q);
+    return snap.docs.map(d=>d.data());
+  },
+  getAllBets: async(modeKey,n=60)=>{
+    // Get bets for all users for this mode
+    const users=await fbAdmin.getAllUsers();
+    let all=[];
+    await Promise.all(users.map(async u=>{
+      try{
+        const q=query(collection(db,'bets',u.uid+'_'+modeKey,'entries'),orderBy('createdAt','desc'),limit(20));
+        const snap=await getDocs(q);
+        snap.docs.forEach(d=>all.push({...d.data(),user:u.name,mobile:u.uid}));
+      }catch(e){}
+    }));
+    return all.sort((a,b)=>(b.period||0)-(a.period||0)).slice(0,n);
+  },
+  getAdminCreds: ()=>{
+    const c=localStorage.getItem('admin_creds');
+    return c?JSON.parse(c):{user:'admin',pass:'admin123'};
+  },
+  setAdminCreds: (c)=>{ localStorage.setItem('admin_creds',JSON.stringify(c)); },
+};
+
+window._adminFbReady=true;
+window.dispatchEvent(new Event('admin-fb-ready'));
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+:root{
+  --bg:#0d1117;--card:#161b22;--card2:#1c2128;--border:#30363d;
+  --accent:#29b6f6;--green:#43a047;--red:#e53935;--yellow:#ffd600;
+  --violet:#9c27b0;--text:#e6edf3;--muted:#8b949e;
+}
+html,body{min-height:100vh;background:var(--bg);font-family:'Nunito',sans-serif;color:var(--text);}
+
+/* ─── LOGIN ─── */
+#admin-login{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;}
+.login-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:40px;width:100%;max-width:380px;text-align:center;}
+.login-logo{font-size:2.5rem;margin-bottom:8px;}
+.login-title{font-size:1.6rem;font-weight:900;background:linear-gradient(135deg,#29b6f6,#fff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:4px;}
+.login-sub{color:var(--muted);font-size:.85rem;margin-bottom:28px;}
+.l-inp{width:100%;padding:12px 14px;background:#0d1117;border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:'Nunito',sans-serif;font-size:.95rem;outline:none;margin-bottom:12px;transition:.2s;}
+.l-inp:focus{border-color:var(--accent);}
+.l-btn{width:100%;padding:13px;background:linear-gradient(135deg,#29b6f6,#0288d1);border:none;border-radius:10px;color:#fff;font-family:'Nunito',sans-serif;font-size:1rem;font-weight:800;cursor:pointer;margin-top:4px;}
+.l-btn:hover{opacity:.9;}
+.l-err{color:var(--red);font-size:.82rem;margin-top:10px;min-height:18px;}
+
+/* ─── LAYOUT ─── */
+#admin-app{display:none;min-height:100vh;}
+.admin-layout{display:flex;min-height:100vh;}
+
+/* ─── SIDEBAR ─── */
+.sidebar{width:220px;background:var(--card);border-right:1px solid var(--border);display:flex;flex-direction:column;position:fixed;top:0;left:0;bottom:0;z-index:100;}
+.sb-logo{padding:20px 16px;border-bottom:1px solid var(--border);}
+.sb-logo-title{font-size:1.1rem;font-weight:900;color:var(--accent);}
+.sb-logo-sub{font-size:.72rem;color:var(--muted);margin-top:2px;}
+.sb-nav{flex:1;padding:12px 8px;overflow-y:auto;}
+.sb-section{font-size:.65rem;font-weight:800;color:var(--muted);letter-spacing:1.5px;text-transform:uppercase;padding:8px 10px 4px;}
+.sb-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;cursor:pointer;transition:.15s;font-size:.88rem;font-weight:600;color:var(--muted);margin-bottom:2px;}
+.sb-item:hover{background:rgba(255,255,255,.05);color:var(--text);}
+.sb-item.active{background:rgba(41,182,246,.15);color:var(--accent);}
+.sb-item-icon{font-size:1rem;width:20px;text-align:center;}
+.sb-bottom{padding:12px 8px;border-top:1px solid var(--border);}
+.sb-logout{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;cursor:pointer;transition:.15s;font-size:.88rem;font-weight:700;color:var(--red);}
+.sb-logout:hover{background:rgba(229,57,53,.1);}
+
+/* ─── MAIN ─── */
+.main-content{margin-left:220px;flex:1;padding:0;}
+.page-header{padding:20px 28px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;background:var(--card);position:sticky;top:0;z-index:50;}
+.ph-title{font-size:1.2rem;font-weight:900;}
+.ph-sub{font-size:.78rem;color:var(--muted);margin-top:2px;}
+.page-body{padding:24px 28px;}
+
+/* ─── CARDS ─── */
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px;}
+.card-title{font-size:.85rem;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:16px;display:flex;align-items:center;gap:8px;}
+.card-title span{font-size:1rem;}
+
+/* ─── STATS GRID ─── */
+.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px;}
+.stat-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;}
+.stat-val{font-size:1.8rem;font-weight:900;font-family:monospace;margin-bottom:4px;}
+.stat-lbl{font-size:.75rem;color:var(--muted);font-weight:700;}
+.stat-card.green .stat-val{color:var(--green);}
+.stat-card.blue .stat-val{color:var(--accent);}
+.stat-card.red .stat-val{color:var(--red);}
+.stat-card.yellow .stat-val{color:var(--yellow);}
+
+/* ─── TABLE ─── */
+.tbl-wrap{overflow-x:auto;border-radius:10px;border:1px solid var(--border);}
+table{width:100%;border-collapse:collapse;}
+th{background:#0d1117;padding:10px 14px;text-align:left;font-size:.72rem;font-weight:800;color:var(--muted);letter-spacing:.5px;text-transform:uppercase;border-bottom:1px solid var(--border);}
+td{padding:11px 14px;font-size:.85rem;border-bottom:1px solid rgba(48,54,61,.5);}
+tr:last-child td{border:none;}
+tr:hover td{background:rgba(255,255,255,.02);}
+.badge{display:inline-block;padding:3px 8px;border-radius:20px;font-size:.72rem;font-weight:700;}
+.badge.green{background:rgba(67,160,71,.15);color:#69f0ae;}
+.badge.red{background:rgba(229,57,53,.15);color:#ff5252;}
+.badge.yellow{background:rgba(255,214,0,.15);color:#ffd600;}
+.badge.blue{background:rgba(41,182,246,.15);color:#29b6f6;}
+.badge.violet{background:rgba(156,39,176,.15);color:#ce93d8;}
+.badge.pending{background:rgba(255,152,0,.15);color:#ffb74d;}
+
+/* ─── FORMS ─── */
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+.form-grid.cols3{grid-template-columns:1fr 1fr 1fr;}
+.fg{display:flex;flex-direction:column;gap:6px;}
+.fg label{font-size:.75rem;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;}
+.fg input,.fg select,.fg textarea{padding:10px 12px;background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:'Nunito',sans-serif;font-size:.9rem;outline:none;transition:.2s;}
+.fg input:focus,.fg select:focus,.fg textarea:focus{border-color:var(--accent);}
+.fg select option{background:#0d1117;}
+.fg textarea{resize:vertical;min-height:80px;}
+.btn{padding:10px 18px;border:none;border-radius:8px;font-family:'Nunito',sans-serif;font-size:.88rem;font-weight:800;cursor:pointer;transition:.15s;}
+.btn:hover{opacity:.9;}
+.btn:active{transform:scale(.97);}
+.btn-primary{background:linear-gradient(135deg,#29b6f6,#0288d1);color:#fff;}
+.btn-success{background:linear-gradient(135deg,#43a047,#1b5e20);color:#fff;}
+.btn-danger{background:linear-gradient(135deg,#e53935,#b71c1c);color:#fff;}
+.btn-warning{background:linear-gradient(135deg,#ffd600,#ff8f00);color:#000;}
+.btn-sm{padding:6px 12px;font-size:.78rem;}
+.btn-ghost{background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--text);}
+
+/* ─── ROUND CONTROL ─── */
+.color-pills{display:flex;gap:8px;flex-wrap:wrap;}
+.cp{padding:8px 18px;border-radius:20px;border:2px solid transparent;cursor:pointer;font-weight:800;font-size:.88rem;transition:.15s;}
+.cp.green-c{background:linear-gradient(135deg,#43a047,#2e7d32);color:#fff;}
+.cp.violet-c{background:linear-gradient(135deg,#9c27b0,#6a1b9a);color:#fff;}
+.cp.red-c{background:linear-gradient(135deg,#e53935,#b71c1c);color:#fff;}
+.cp.sel{border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.3);}
+.num-pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+.np{width:42px;height:42px;border-radius:50%;border:2px solid transparent;cursor:pointer;font-weight:900;font-size:1rem;display:flex;align-items:center;justify-content:center;transition:.15s;}
+.np.sel{border-color:#fff;transform:scale(1.15);box-shadow:0 0 12px rgba(255,255,255,.4);}
+
+/* ─── TOGGLE ─── */
+.toggle{position:relative;width:44px;height:24px;display:inline-block;}
+.toggle input{opacity:0;width:0;height:0;}
+.toggle-slider{position:absolute;inset:0;background:#444;border-radius:24px;cursor:pointer;transition:.3s;}
+.toggle-slider::before{content:'';position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.3s;}
+.toggle input:checked+.toggle-slider{background:var(--green);}
+.toggle input:checked+.toggle-slider::before{transform:translateX(20px);}
+
+/* ─── NOTIFY ─── */
+.notify{position:fixed;top:20px;right:20px;padding:12px 20px;border-radius:10px;font-weight:700;font-size:.88rem;z-index:9999;opacity:0;transform:translateY(-10px);transition:.25s;pointer-events:none;}
+.notify.show{opacity:1;transform:translateY(0);}
+.notify.success{background:linear-gradient(135deg,#1b5e20,#2e7d32);border:1px solid #43a047;color:#c8e6c9;}
+.notify.error{background:linear-gradient(135deg,#b71c1c,#c62828);border:1px solid #e53935;color:#ffcdd2;}
+.notify.info{background:linear-gradient(135deg,#0d47a1,#1565c0);border:1px solid #29b6f6;color:#b3e5fc;}
+
+/* ─── PAGES ─── */
+.admin-page{display:none;}
+.admin-page.active{display:block;}
+
+/* ─── WITHDRAW CARDS ─── */
+.wd-req-card{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.wr-info{flex:1;min-width:200px;}
+.wr-name{font-weight:800;font-size:.95rem;}
+.wr-detail{font-size:.78rem;color:var(--muted);margin-top:3px;}
+.wr-amt{font-size:1.3rem;font-weight:900;font-family:monospace;color:var(--yellow);}
+.wr-actions{display:flex;gap:8px;}
+
+/* ─── USER CARD ─── */
+.user-row-actions{display:flex;gap:6px;flex-wrap:wrap;}
+
+/* ─── MODE CONTROL ─── */
+.mode-block{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:10px;}
+.mb-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
+.mb-title{font-weight:800;font-size:.95rem;}
+.mb-timer{font-family:monospace;font-size:1.1rem;font-weight:900;color:var(--accent);}
+
+/* ─── SCROLLBAR ─── */
+::-webkit-scrollbar{width:6px;}
+::-webkit-scrollbar-track{background:#0d1117;}
+::-webkit-scrollbar-thumb{background:#30363d;border-radius:3px;}
+
+/* ─── RESPONSIVE ─── */
+@media(max-width:768px){
+  .sidebar{width:60px;}
+  .sb-item span:last-child,.sb-logo-sub,.sb-logo-title,.sb-section{display:none;}
+  .main-content{margin-left:60px;}
+  .stats-grid{grid-template-columns:repeat(2,1fr);}
+  .form-grid,.form-grid.cols3{grid-template-columns:1fr;}
+  .page-body{padding:16px;}
+}
+</style>
+</head>
+<body>
+
+<div class="notify" id="notify"></div>
+
+<!-- ═══════════ LOGIN ═══════════ -->
+<div id="admin-login">
+  <div class="login-card">
+    <div class="login-logo">🛡️</div>
+    <div class="login-title">Admin Panel</div>
+    <div class="login-sub">WALLTER — WinGo Control Center</div>
+    <input class="l-inp" type="text" id="adminUser" placeholder="Admin Username">
+    <input class="l-inp" type="password" id="adminPass" placeholder="Password" onkeydown="if(event.key==='Enter')doAdminLogin()">
+    <button class="l-btn" onclick="doAdminLogin()">🔐 Login</button>
+    <div class="l-err" id="loginErr"></div>
+  </div>
+</div>
+
+<!-- ═══════════ ADMIN APP ═══════════ -->
+<div id="admin-app">
+  <div class="admin-layout">
+
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <div class="sb-logo">
+        <div class="sb-logo-title">⚙️ WALLTER</div>
+        <div class="sb-logo-sub">Admin Control Panel</div>
+      </div>
+      <div class="sb-nav">
+        <div class="sb-section">Overview</div>
+        <div class="sb-item active" onclick="goPage('dashboard')"><span class="sb-item-icon">📊</span><span>Dashboard</span></div>
+
+        <div class="sb-section">Game Control</div>
+        <div class="sb-item" onclick="goPage('round-control')"><span class="sb-item-icon">🎮</span><span>Round Control</span></div>
+        <div class="sb-item" onclick="goPage('game-settings')"><span class="sb-item-icon">⚙️</span><span>Game Settings</span></div>
+
+        <div class="sb-section">Users</div>
+        <div class="sb-item" onclick="goPage('users')"><span class="sb-item-icon">👥</span><span>All Users</span></div>
+        <div class="sb-item" onclick="goPage('deposits')"><span class="sb-item-icon">💳</span><span>Deposit Requests</span></div>
+        <div class="sb-item" onclick="goPage('withdrawals')"><span class="sb-item-icon">🏦</span><span>Withdrawals</span></div>
+
+        <div class="sb-section">History</div>
+        <div class="sb-item" onclick="goPage('game-history')"><span class="sb-item-icon">📋</span><span>Game History</span></div>
+        <div class="sb-item" onclick="goPage('bet-history')"><span class="sb-item-icon">🎲</span><span>All Bets</span></div>
+
+        <div class="sb-section">System</div>
+        <div class="sb-item" onclick="goPage('announcements')"><span class="sb-item-icon">📢</span><span>Announcements</span></div>
+        <div class="sb-item" onclick="goPage('settings')"><span class="sb-item-icon">🔧</span><span>App Settings</span></div>
+      </div>
+      <div class="sb-bottom">
+        <div class="sb-logout" onclick="doAdminLogout()"><span>🚪</span><span>Logout</span></div>
+      </div>
+    </div>
+
+    <!-- MAIN -->
+    <div class="main-content">
+
+      <!-- ══ DASHBOARD ══ -->
+      <div class="admin-page active" id="page-dashboard">
+        <div class="page-header">
+          <div><div class="ph-title">📊 Dashboard</div><div class="ph-sub">Live overview of all activity</div></div>
+          <button class="btn btn-ghost btn-sm" onclick="refreshAll()">🔄 Refresh</button>
+        </div>
+        <div class="page-body">
+          <div class="stats-grid" id="dashStats"></div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+            <div class="card">
+              <div class="card-title"><span>👥</span> Recent Users</div>
+              <div id="dashRecentUsers"></div>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>🎲</span> Recent Bets</div>
+              <div id="dashRecentBets"></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:16px">
+            <div class="card-title"><span>⏱️</span> Live Mode Timers</div>
+            <div id="dashTimers" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ ROUND CONTROL ══ -->
+      <div class="admin-page" id="page-round-control">
+        <div class="page-header">
+          <div><div class="ph-title">🎮 Round Control</div><div class="ph-sub">Force result for next round per mode</div></div>
+        </div>
+        <div class="page-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+            <div id="rcModeBlocks"></div>
+            <div class="card">
+              <div class="card-title"><span>📌</span> Forced Results Queue</div>
+              <div id="forcedQueue" style="font-size:.85rem;color:var(--muted);">No forced results set.</div>
+              <button class="btn btn-danger btn-sm" style="margin-top:12px" onclick="clearAllForced()">🗑️ Clear All</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ GAME SETTINGS ══ -->
+      <div class="admin-page" id="page-game-settings">
+        <div class="page-header">
+          <div><div class="ph-title">⚙️ Game Settings</div><div class="ph-sub">Multipliers, timing, limits</div></div>
+          <button class="btn btn-success" onclick="saveGameSettings()">💾 Save Settings</button>
+        </div>
+        <div class="page-body">
+          <div class="card">
+            <div class="card-title"><span>📱</span> UPI / Payment QR Settings</div>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:14px;">This UPI ID appears on the deposit QR code in the game app. QR auto-refreshes every 10 minutes.</p>
+            <div class="fg"><label>Merchant UPI ID</label><input type="text" id="gs-upi" placeholder="yourname@paytm" value="jatin212009@fam"></div>
+            <div class="fg" style="margin-top:12px;"><label>UPI Display Name</label><input type="text" id="gs-upiname" placeholder="Your Name / Business" value="WALLTER Game"></div>
+            <div class="fg" style="margin-top:12px;"><label>QR Image URL (optional)</label><input type="text" id="gs-qrimg" placeholder="https://..." value=""></div>
+            <div style="margin-top:12px;padding:10px 14px;background:rgba(41,182,246,.05);border:1px solid rgba(41,182,246,.15);border-radius:8px;font-size:.8rem;color:rgba(255,255,255,.6);">
+              💡 After saving, the new UPI QR will show on next deposit modal open. Users must scan the QR or copy UPI ID and pay manually — admin confirms after seeing payment.
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>💰</span> Payout Multipliers</div>
+            <div class="form-grid cols3">
+              <div class="fg"><label>Green Multiplier</label><input type="number" id="gs-green" step="0.1" value="1.7"></div>
+              <div class="fg"><label>Red Multiplier</label><input type="number" id="gs-red" step="0.1" value="1.7"></div>
+              <div class="fg"><label>Violet Multiplier</label><input type="number" id="gs-violet" step="0.1" value="4.5"></div>
+              <div class="fg"><label>Number Multiplier</label><input type="number" id="gs-num" step="0.5" value="9"></div>
+              <div class="fg"><label>Big/Small Multiplier</label><input type="number" id="gs-bs" step="0.1" value="1.7"></div>
+              <div class="fg"><label>Min Bet (₹)</label><input type="number" id="gs-minbet" value="10"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>⏱️</span> Round Timing (seconds)</div>
+            <div class="form-grid">
+              <div class="fg"><label>WinGo 30sec Duration</label><input type="number" id="gs-d30" value="30"></div>
+              <div class="fg"><label>WinGo 1 Min Duration</label><input type="number" id="gs-d1m" value="60"></div>
+              <div class="fg"><label>WinGo 3 Min Duration</label><input type="number" id="gs-d3m" value="180"></div>
+              <div class="fg"><label>WinGo 5 Min Duration</label><input type="number" id="gs-d5m" value="300"></div>
+              <div class="fg"><label>Bet Lock Before End (sec)</label><input type="number" id="gs-lock" value="5"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🎲</span> Result Weights</div>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:14px;">Adjust probability of each color (total should add to ~100)</p>
+            <div class="form-grid cols3">
+              <div class="fg"><label>Green Weight</label><input type="number" id="gs-wg" value="3" min="0" max="20"></div>
+              <div class="fg"><label>Red Weight</label><input type="number" id="gs-wr" value="3" min="0" max="20"></div>
+              <div class="fg"><label>Violet Weight</label><input type="number" id="gs-wv" value="1" min="0" max="20"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ USERS ══ -->
+      <div class="admin-page" id="page-users">
+        <div class="page-header">
+          <div><div class="ph-title">👥 All Users</div><div class="ph-sub" id="userCount">Loading...</div></div>
+          <div style="display:flex;gap:8px;">
+            <input id="userSearch" placeholder="🔍 Search user..." style="padding:8px 12px;background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:Nunito;outline:none;font-size:.85rem;" oninput="renderUsers()">
+          </div>
+        </div>
+        <div class="page-body">
+          <div class="card" style="padding:0;overflow:hidden;">
+            <div id="usersTableWrap"></div>
+          </div>
+
+          <!-- Edit User Modal -->
+          <div id="editUserModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:500;align-items:center;justify-content:center;padding:20px;">
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:28px;width:100%;max-width:480px;max-height:90vh;overflow-y:auto;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+                <div style="font-weight:900;font-size:1.1rem;">✏️ Edit User: <span id="euName">-</span></div>
+                <button class="btn btn-ghost btn-sm" onclick="closeEditUser()">✕</button>
+              </div>
+              <div class="form-grid">
+                <div class="fg"><label>Deposit Balance (₹)</label><input type="number" id="eu-dep" step="0.01"></div>
+                <div class="fg"><label>Winnings Balance (₹)</label><input type="number" id="eu-win" step="0.01"></div>
+                <div class="fg"><label>Bonus Balance (₹)</label><input type="number" id="eu-bon" step="0.01"></div>
+                <div class="fg"><label>New Password (leave blank = no change)</label><input type="password" id="eu-pw" placeholder="New password"></div>
+              </div>
+              <div class="fg" style="margin-top:14px;"><label>Add Transaction Note</label><input type="text" id="eu-txnote" placeholder="e.g. Manual deposit by admin"></div>
+              <div style="display:flex;gap:10px;margin-top:20px;">
+                <button class="btn btn-success" style="flex:1" onclick="saveEditUser()">💾 Save Changes</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteUser()">🗑️ Delete User</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ DEPOSITS ══ -->
+      <div class="admin-page" id="page-deposits">
+        <div class="page-header">
+          <div><div class="ph-title">💳 Deposit Management</div><div class="ph-sub">User deposit requests & manual credits</div></div>
+          <span class="badge pending" id="pendingDepCount">0 Pending</span>
+        </div>
+        <div class="page-body">
+
+          <!-- PENDING DEPOSIT REQUESTS FROM USERS (UPI QR payments) -->
+          <div class="card">
+            <div class="card-title"><span>⏳</span> Pending UPI Deposit Requests</div>
+            <p style="font-size:.8rem;color:var(--muted);margin-bottom:12px">Users pay via QR and submit here. Verify payment in your UPI app, then click Approve to credit their wallet instantly.</p>
+            <div id="pendingDepList"><div style="color:var(--muted);padding:8px">Loading...</div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>➕</span> Manual Credit (Admin)</div>
+            <div class="form-grid cols3">
+              <div class="fg"><label>Select User</label><select id="dep-user"></select></div>
+              <div class="fg"><label>Amount (₹)</label><input type="number" id="dep-amt" placeholder="e.g. 500" min="1"></div>
+              <div class="fg"><label>Wallet Type</label>
+                <select id="dep-type">
+                  <option value="dep">Deposit Wallet</option>
+                  <option value="win">Winnings Wallet</option>
+                  <option value="bonus">Bonus Wallet</option>
+                </select>
+              </div>
+            </div>
+            <div class="fg" style="margin-top:12px;"><label>Note / Remark</label><input type="text" id="dep-note" placeholder="e.g. UPI verified manually"></div>
+            <button class="btn btn-success" style="margin-top:14px" onclick="doManualDeposit()">✅ Credit Amount</button>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>📋</span> All Deposit Transactions</div>
+            <div id="depositList"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ WITHDRAWALS ══ -->
+      <div class="admin-page" id="page-withdrawals">
+        <div class="page-header">
+          <div><div class="ph-title">🏦 Withdrawal Requests</div><div class="ph-sub">Approve or reject withdrawal requests</div></div>
+          <div style="display:flex;gap:8px;">
+            <span class="badge pending" id="pendingCount">0 Pending</span>
+          </div>
+        </div>
+        <div class="page-body">
+          <div id="withdrawalList"></div>
+          <div class="card" style="margin-top:16px">
+            <div class="card-title"><span>➖</span> Manual Deduct (Withdrawal Process)</div>
+            <div class="form-grid cols3">
+              <div class="fg"><label>User</label><select id="wdm-user"></select></div>
+              <div class="fg"><label>Amount (₹)</label><input type="number" id="wdm-amt" min="1"></div>
+              <div class="fg"><label>From Wallet</label>
+                <select id="wdm-type">
+                  <option value="win">Winnings Wallet</option>
+                  <option value="dep">Deposit Wallet</option>
+                </select>
+              </div>
+            </div>
+            <div class="fg" style="margin-top:12px;"><label>Note</label><input type="text" id="wdm-note" placeholder="e.g. UPI transfer done"></div>
+            <button class="btn btn-danger" style="margin-top:14px" onclick="doManualDeduct()">💸 Deduct & Mark Paid</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ GAME HISTORY ══ -->
+      <div class="admin-page" id="page-game-history">
+        <div class="page-header">
+          <div><div class="ph-title">📋 Game History</div><div class="ph-sub">All rounds across all modes</div></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="ghMode" style="padding:8px;background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:Nunito;outline:none;" onchange="renderGameHistory()">
+              <option value="30sec">WinGo 30sec</option>
+              <option value="1min">WinGo 1 Min</option>
+              <option value="3min">WinGo 3 Min</option>
+              <option value="5min">WinGo 5 Min</option>
+            </select>
+          </div>
+        </div>
+        <div class="page-body">
+          <div class="card" style="padding:0;overflow:hidden">
+            <div id="gameHistTable"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ BET HISTORY ══ -->
+      <div class="admin-page" id="page-bet-history">
+        <div class="page-header">
+          <div><div class="ph-title">🎲 All Bets</div><div class="ph-sub">Every bet placed by every user</div></div>
+          <select id="bhMode" style="padding:8px;background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:Nunito;outline:none;" onchange="renderBetHistory()">
+            <option value="30sec">WinGo 30sec</option>
+            <option value="1min">WinGo 1 Min</option>
+            <option value="3min">WinGo 3 Min</option>
+            <option value="5min">WinGo 5 Min</option>
+          </select>
+        </div>
+        <div class="page-body">
+          <div class="card" style="padding:0;overflow:hidden">
+            <div id="betHistTable"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ ANNOUNCEMENTS ══ -->
+      <div class="admin-page" id="page-announcements">
+        <div class="page-header">
+          <div><div class="ph-title">📢 Announcements</div><div class="ph-sub">Notice bar text in the app</div></div>
+        </div>
+        <div class="page-body">
+          <div class="card">
+            <div class="card-title"><span>📝</span> Set Notice Bar Text</div>
+            <div class="fg"><label>Notice Message</label><textarea id="noticeText" placeholder="Enter notice to show in the game app..."></textarea></div>
+            <button class="btn btn-primary" style="margin-top:12px" onclick="saveNotice()">📢 Update Notice</button>
+            <div style="margin-top:12px;font-size:.82rem;color:var(--muted);">Current: <span id="currentNotice" style="color:var(--text)">-</span></div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🎁</span> Give Bonus to All Users</div>
+            <div class="form-grid">
+              <div class="fg"><label>Bonus Amount (₹)</label><input type="number" id="bonusAmt" min="1" placeholder="e.g. 50"></div>
+              <div class="fg"><label>Wallet</label><select id="bonusType"><option value="bonus">Bonus Wallet</option><option value="dep">Deposit Wallet</option></select></div>
+            </div>
+            <div class="fg" style="margin-top:12px;"><label>Message</label><input type="text" id="bonusMsg" placeholder="e.g. Festival Bonus!"></div>
+            <button class="btn btn-warning" style="margin-top:14px" onclick="giveBonusAll()">🎁 Give to All Users</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ SETTINGS ══ -->
+      <div class="admin-page" id="page-settings">
+        <div class="page-header">
+          <div><div class="ph-title">🔧 App Settings</div><div class="ph-sub">Admin credentials, maintenance mode</div></div>
+        </div>
+        <div class="page-body">
+          <div class="card">
+            <div class="card-title"><span>🔐</span> Change Admin Password</div>
+            <div class="form-grid">
+              <div class="fg"><label>Current Password</label><input type="password" id="set-curpw"></div>
+              <div class="fg"><label>New Password</label><input type="password" id="set-newpw"></div>
+            </div>
+            <button class="btn btn-primary" style="margin-top:14px" onclick="changeAdminPw()">🔐 Update Password</button>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🛠️</span> Maintenance Mode</div>
+            <div style="display:flex;align-items:center;gap:14px;">
+              <label class="toggle"><input type="checkbox" id="maintenanceToggle" onchange="toggleMaintenance()"><span class="toggle-slider"></span></label>
+              <span id="maintStatus" style="font-size:.9rem;font-weight:700;">OFF</span>
+              <span style="font-size:.82rem;color:var(--muted);">When ON — users see maintenance screen</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🗑️</span> Data Management</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-danger btn-sm" onclick="clearAllGameHistory()">🗑️ Clear All Game History</button>
+              <button class="btn btn-danger btn-sm" onclick="clearAllBetHistory()">🗑️ Clear All Bet History</button>
+              <button class="btn btn-ghost btn-sm" onclick="exportData()">📥 Export All Data (JSON)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /main-content -->
+  </div><!-- /admin-layout -->
+</div><!-- /admin-app -->
+
+<script>
+// ═══════════ CONFIG ═══════════
+const ADMIN_KEY = 'wallter_admin_sess';
+
+// ─── Boot loading overlay ───
+(function(){
+  const ol = document.createElement('div');
+  ol.id = 'adminLoadOverlay';
+  ol.style.cssText = 'position:fixed;inset:0;background:#0d1117;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;font-family:Nunito,sans-serif;color:#fff;gap:16px;';
+  ol.innerHTML = `
+    <div style="font-size:2rem">🛡️</div>
+    <div style="font-size:1.1rem;font-weight:900;color:#29b6f6">WALLTER Admin</div>
+    <div style="width:36px;height:36px;border:3px solid rgba(255,255,255,.1);border-top-color:#29b6f6;border-radius:50%;animation:spin .8s linear infinite"></div>
+    <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+  `;
+  document.body.appendChild(ol);
+  window._adminOl = ol;
+})();
+
+// ═══════════ LOGIN ═══════════
+function doAdminLogin(){
+  const u=document.getElementById('adminUser').value.trim();
+  const p=document.getElementById('adminPass').value;
+  const creds=fbAdmin.getAdminCreds();
+  if(u===creds.user&&p===creds.pass){
+    localStorage.setItem(ADMIN_KEY,'1');
+    document.getElementById('admin-login').style.display='none';
+    document.getElementById('admin-app').style.display='block';
+    initAdmin();
+  } else {
+    document.getElementById('loginErr').textContent='❌ Invalid credentials';
+  }
+}
+function doAdminLogout(){
+  localStorage.removeItem(ADMIN_KEY);
+  location.reload();
+}
+
+// ─── Wait for Firebase then auto-restore session ───
+window.addEventListener('admin-fb-ready',()=>{
+  window._adminOl?.remove();
+  if(localStorage.getItem(ADMIN_KEY)==='1'){
+    document.getElementById('admin-login').style.display='none';
+    document.getElementById('admin-app').style.display='block';
+    initAdmin();
+  } else {
+    document.getElementById('admin-login').style.display='flex';
+  }
+});
+
+// ═══════════ INIT ═══════════
+async function initAdmin(){
+  await loadSettings();
+  refreshAll();
+  renderRoundControl();
+  renderUsers();
+  renderDeposits();
+  renderWithdrawals();
+  renderGameHistory();
+  renderBetHistory();
+  renderDashTimers();
+  setInterval(renderDashTimers,1000);
+  setInterval(()=>refreshAll(),30000);
+  setInterval(()=>renderDeposits(),15000); // auto-refresh pending deposits every 15s
+  loadNotice();
+  loadMaintenance();
+}
+
+function notify(msg,type='success'){
+  const n=document.getElementById('notify');
+  n.textContent=msg; n.className='notify show '+type;
+  clearTimeout(n._t); n._t=setTimeout(()=>n.classList.remove('show'),3000);
+}
+
+// ═══════════ NAVIGATION ═══════════
+function goPage(id){
+  document.querySelectorAll('.admin-page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.sb-item').forEach(i=>i.classList.remove('active'));
+  const page=document.getElementById('page-'+id);
+  if(page)page.classList.add('active');
+  document.querySelectorAll('.sb-item').forEach(i=>{
+    if(i.getAttribute('onclick')&&i.getAttribute('onclick').includes("'"+id+"'")) i.classList.add('active');
+  });
+  if(id==='users')        renderUsers();
+  if(id==='withdrawals')  renderWithdrawals();
+  if(id==='deposits')     renderDeposits();
+  if(id==='game-history') renderGameHistory();
+  if(id==='bet-history')  renderBetHistory();
+  if(id==='round-control')renderRoundControl();
+  if(id==='dashboard')    refreshAll();
+}
+
+// ═══════════ DATA HELPERS (all Firestore now) ═══════════
+function getForced(){ return fbAdmin.getForced(); }
+function saveForced(f){ return fbAdmin.saveForced(f); }
+function getSettings(){ return fbAdmin.getSettings(); }
+function saveSettingsDb(s){ return fbAdmin.saveSettings(s); }
+function getWdRequests(){ return fbAdmin.getWithdrawals(); }
+
+// ═══════════ DASHBOARD ═══════════
+async function refreshAll(){
+  await renderDashStats();
+  await renderDashRecentUsers();
+  await renderDashRecentBets();
+  await populateUserDropdowns();
+  await renderWithdrawals();
+}
+
+async function renderDashStats(){
+  const users = await fbAdmin.getAllUsers();
+  let totalDep=0, totalWin=0;
+  users.forEach(u=>{ totalDep+=(u.wallet?.dep||0); totalWin+=(u.wallet?.win||0); });
+  const wdReqs = await fbAdmin.getWithdrawals();
+  const pendingWd = wdReqs.filter(r=>r.status==='pending').length;
+  document.getElementById('dashStats').innerHTML=`
+    <div class="stat-card blue"><div class="stat-val">${users.length}</div><div class="stat-lbl">👥 Total Users</div></div>
+    <div class="stat-card green"><div class="stat-val">₹${totalDep.toFixed(0)}</div><div class="stat-lbl">💵 Total Deposits</div></div>
+    <div class="stat-card yellow"><div class="stat-val">₹${totalWin.toFixed(0)}</div><div class="stat-lbl">🏆 Total Winnings</div></div>
+    <div class="stat-card red"><div class="stat-val">${pendingWd}</div><div class="stat-lbl">🏦 Pending Withdrawals</div></div>
+  `;
+}
+
+async function renderDashRecentUsers(){
+  const users = await fbAdmin.getAllUsers();
+  const el=document.getElementById('dashRecentUsers');
+  if(!users.length){el.innerHTML='<div style="color:var(--muted);font-size:.85rem">No users yet</div>';return;}
+  el.innerHTML=users.slice(-5).reverse().map(u=>`
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#29b6f6,#0288d1);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:.9rem;flex-shrink:0">${(u.name||'?')[0].toUpperCase()}</div>
+      <div style="flex:1"><div style="font-weight:700;font-size:.88rem">${u.name||'Unknown'}</div><div style="font-size:.72rem;color:var(--muted)">${u.mobile||u.uid}</div></div>
+      <div style="font-size:.82rem;font-family:monospace;color:var(--yellow)">₹${((u.wallet?.dep||0)+(u.wallet?.win||0)+(u.wallet?.bonus||0)).toFixed(0)}</div>
+    </div>`).join('');
+}
+
+async function renderDashRecentBets(){
+  const el=document.getElementById('dashRecentBets');
+  const MODES=['30sec','1min','3min','5min'];
+  let allBets=[];
+  for(const m of MODES){
+    try{const bets=await fbAdmin.getAllBets(m,5);bets.forEach(b=>allBets.push({...b,mode:m}));}catch(e){}
+  }
+  allBets=allBets.sort((a,b)=>(b.period||0)-(a.period||0)).slice(0,8);
+  if(!allBets.length){el.innerHTML='<div style="color:var(--muted);font-size:.85rem">No bets yet</div>';return;}
+  el.innerHTML=allBets.map(b=>`
+    <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)">
+      <div style="flex:1"><div style="font-size:.82rem;font-weight:700">${b.user}</div><div style="font-size:.7rem;color:var(--muted)">${b.mode} · ${b.bet}</div></div>
+      <div style="text-align:right"><div style="font-size:.82rem;font-family:monospace;color:${b.won?'#69f0ae':'#ff5252'}">${b.won?'+':'-'}₹${Math.abs(b.pnl)}</div></div>
+    </div>`).join('');
+}
+
+function renderDashTimers(){
+  const MODES = {'30sec':30,'1min':60,'3min':180,'5min':300};
+  const el = document.getElementById('dashTimers');
+  if(!el) return;
+  const forced = getForced();
+  el.innerHTML = Object.entries(MODES).map(([k,dur])=>{
+    const now = Math.floor(Date.now()/1000);
+    const timeLeft = dur - (now % dur);
+    const m = Math.floor(timeLeft/60), s = timeLeft%60;
+    const f = forced[k];
+    return `<div style="background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center">
+      <div style="font-size:.72rem;color:var(--muted);font-weight:800;margin-bottom:6px">WINGO ${k.toUpperCase()}</div>
+      <div style="font-size:1.6rem;font-weight:900;font-family:monospace;color:${timeLeft<=5?'var(--red)':timeLeft<=10?'var(--yellow)':'var(--accent)'}">
+        ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}
+      </div>
+      ${f?`<div style="margin-top:6px;font-size:.7rem;font-weight:800;color:var(--yellow)">🔒 ${f.color||''}${f.bigsmall?' '+f.bigsmall:''}${f.num!==null&&f.num!==undefined?' #'+f.num:''}</div>`:''}
+    </div>`;
+  }).join('');
+}
+
+// ═══════════ ROUND CONTROL ═══════════
+const NUM_BG_ADMIN = {
+  0:'linear-gradient(145deg,#f44336,#b71c1c)', 1:'linear-gradient(145deg,#4caf50,#1b5e20)',
+  2:'linear-gradient(145deg,#f44336,#b71c1c)', 3:'linear-gradient(145deg,#4caf50,#1b5e20)',
+  4:'linear-gradient(145deg,#f44336,#b71c1c)', 5:'linear-gradient(145deg,#9c27b0,#4a148c)',
+  6:'linear-gradient(145deg,#f44336,#b71c1c)', 7:'linear-gradient(145deg,#4caf50,#1b5e20)',
+  8:'linear-gradient(145deg,#f44336,#b71c1c)', 9:'linear-gradient(145deg,#4caf50,#1b5e20)',
+};
+let rcSelected = {}; // {mode: {color, num}}
+
+function renderRoundControl(){
+  const MODES_ADMIN = {'30sec':'WinGo 30sec','1min':'WinGo 1 Min','3min':'WinGo 3 Min','5min':'WinGo 5 Min'};
+  const forced = getForced();
+  const el = document.getElementById('rcModeBlocks');
+  el.innerHTML = Object.entries(MODES_ADMIN).map(([k,name])=>{
+    const f   = forced[k] || {};
+    const sel = rcSelected[k] || {};
+    const hasForce = f.color||f.bigsmall||(f.num!==null&&f.num!==undefined);
+    return `<div class="mode-block">
+      <div class="mb-header">
+        <div class="mb-title">🎮 ${name}</div>
+        ${hasForce?'<span class="badge yellow">🔒 Forced</span>':'<span class="badge blue">Auto</span>'}
+      </div>
+
+      <div style="font-size:.72rem;color:var(--muted);font-weight:800;letter-spacing:.5px;text-transform:uppercase;margin-bottom:7px">Force Color</div>
+      <div class="color-pills" style="margin-bottom:14px">
+        <div class="cp green-c ${sel.color==='Green'?'sel':''}" onclick="rcPickColor('${k}','Green')">🟢 Green</div>
+        <div class="cp violet-c ${sel.color==='Violet'?'sel':''}" onclick="rcPickColor('${k}','Violet')">🟣 Violet</div>
+        <div class="cp red-c ${sel.color==='Red'?'sel':''}" onclick="rcPickColor('${k}','Red')">🔴 Red</div>
+        <div class="cp ${!sel.color?'sel':''}" style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);color:var(--muted);font-size:.82rem" onclick="rcPickColor('${k}',null)">Any</div>
+      </div>
+
+      <div style="font-size:.72rem;color:var(--muted);font-weight:800;letter-spacing:.5px;text-transform:uppercase;margin-bottom:7px">Force Big / Small</div>
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <div onclick="rcPickBS('${k}','Big')" style="flex:1;padding:9px 6px;border-radius:8px;text-align:center;cursor:pointer;font-weight:800;font-size:.85rem;transition:.15s;
+          background:${sel.bigsmall==='Big'?'rgba(41,182,246,.2)':'rgba(255,255,255,.04)'};
+          border:2px solid ${sel.bigsmall==='Big'?'#29b6f6':'rgba(255,255,255,.12)'};
+          color:${sel.bigsmall==='Big'?'#29b6f6':'var(--muted)'}">🔼 Big<br><span style="font-size:.7rem;opacity:.7">(5–9)</span></div>
+        <div onclick="rcPickBS('${k}','Small')" style="flex:1;padding:9px 6px;border-radius:8px;text-align:center;cursor:pointer;font-weight:800;font-size:.85rem;transition:.15s;
+          background:${sel.bigsmall==='Small'?'rgba(255,152,0,.2)':'rgba(255,255,255,.04)'};
+          border:2px solid ${sel.bigsmall==='Small'?'#ff9800':'rgba(255,255,255,.12)'};
+          color:${sel.bigsmall==='Small'?'#ff9800':'var(--muted)'}">🔽 Small<br><span style="font-size:.7rem;opacity:.7">(0–4)</span></div>
+        <div onclick="rcPickBS('${k}',null)" style="padding:9px 12px;border-radius:8px;cursor:pointer;font-weight:800;font-size:.8rem;
+          background:${!sel.bigsmall?'rgba(255,255,255,.1)':'rgba(255,255,255,.04)'};
+          border:2px solid ${!sel.bigsmall?'rgba(255,255,255,.3)':'rgba(255,255,255,.1)'};
+          color:${!sel.bigsmall?'var(--text)':'var(--muted)'}">Any</div>
+      </div>
+
+      <div style="font-size:.72rem;color:var(--muted);font-weight:800;letter-spacing:.5px;text-transform:uppercase;margin-bottom:7px">Force Number (0–9)</div>
+      <div class="num-pills" style="margin-bottom:14px">
+        ${[0,1,2,3,4,5,6,7,8,9].map(n=>`
+          <div class="np ${sel.num===n?'sel':''}" style="background:${NUM_BG_ADMIN[n]}" onclick="rcPickNum('${k}',${n})">${n}</div>
+        `).join('')}
+        <div class="np ${sel.num===null||sel.num===undefined?'sel':''}" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);font-size:.65rem;font-weight:800;color:var(--muted)" onclick="rcPickNum('${k}',null)">Any</div>
+      </div>
+
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-warning" style="flex:1" onclick="applyForced('${k}')">🔒 Apply Force</button>
+        <button class="btn btn-ghost btn-sm" onclick="clearForced('${k}')">✕ Clear</button>
+      </div>
+
+      ${hasForce?`
+        <div style="margin-top:10px;padding:8px 12px;background:rgba(255,214,0,.05);border:1px solid rgba(255,214,0,.2);border-radius:8px;font-size:.78rem;line-height:1.8">
+          <span style="color:var(--yellow);font-weight:800">Active Force:</span><br>
+          Color: <b>${f.color||'Any'}</b> &nbsp;·&nbsp;
+          B/S: <b>${f.bigsmall||'Any'}</b> &nbsp;·&nbsp;
+          Num: <b>${f.num!==null&&f.num!==undefined?f.num:'Any'}</b>
+        </div>`:''}
+    </div>`;
+  }).join('');
+  renderForcedQueue();
+}
+
+function rcPickColor(mode,color){ if(!rcSelected[mode])rcSelected[mode]={}; rcSelected[mode].color=color; renderRoundControl(); }
+function rcPickNum(mode,num){ if(!rcSelected[mode])rcSelected[mode]={}; rcSelected[mode].num=num; renderRoundControl(); }
+function rcPickBS(mode,bs){ if(!rcSelected[mode])rcSelected[mode]={}; rcSelected[mode].bigsmall=bs; renderRoundControl(); }
+
+async function applyForced(mode){
+  const sel=rcSelected[mode]||{};
+  const forced=await fbAdmin.getForced();
+  forced[mode]={color:sel.color||null,bigsmall:sel.bigsmall||null,num:(sel.num!==undefined&&sel.num!==null)?sel.num:null};
+  await fbAdmin.saveForced(forced);
+  notify(`✅ Force set for ${mode}`,'success');
+  renderRoundControl();
+}
+async function clearForced(mode){
+  const forced=await fbAdmin.getForced();
+  delete forced[mode];
+  await fbAdmin.saveForced(forced);
+  if(rcSelected[mode])delete rcSelected[mode];
+  notify('🗑️ Cleared force for '+mode,'info');
+  renderRoundControl();
+}
+async function clearAllForced(){
+  await fbAdmin.saveForced({});
+  rcSelected={};
+  notify('🗑️ All forced results cleared','info');
+  renderRoundControl();
+}
+async function renderForcedQueue(){
+  const forced=await fbAdmin.getForced();
+  const el=document.getElementById('forcedQueue');
+  const entries=Object.entries(forced);
+  if(!entries.length){el.innerHTML='<div style="color:var(--muted);font-size:.85rem">No forced results set.</div>';return;}
+  el.innerHTML=entries.map(([mode,f])=>`
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:rgba(255,214,0,.05);border:1px solid rgba(255,214,0,.2);border-radius:8px;margin-bottom:8px">
+      <div style="flex:1">
+        <div style="font-weight:800;font-size:.88rem;color:var(--text)">${mode}</div>
+        <div style="font-size:.75rem;color:var(--yellow);margin-top:2px">Color: ${f.color||'Any'} &nbsp;·&nbsp; B/S: ${f.bigsmall||'Any'} &nbsp;·&nbsp; Num: ${f.num!==null&&f.num!==undefined?f.num:'Any'}</div>
+      </div>
+      <button class="btn btn-danger btn-sm" onclick="clearForced('${mode}')">✕</button>
+    </div>`).join('');
+}
+
+// ═══════════ GAME SETTINGS ═══════════
+async function loadSettings(){
+  const s=await fbAdmin.getSettings();
+  const set=(id,v)=>{const el=document.getElementById(id);if(el&&v!==undefined)el.value=v;};
+  set('gs-upi',s.upi||'jatin212009@fam');
+  set('gs-upiname',s.upiname||'WALLTER Game');
+  set('gs-qrimg',s.qrimg||'');
+  set('gs-green',s.green);set('gs-red',s.red);set('gs-violet',s.violet);
+  set('gs-num',s.num);set('gs-bs',s.bs);set('gs-minbet',s.minbet);
+  set('gs-wg',s.wg);set('gs-wr',s.wr);set('gs-wv',s.wv);
+  set('gs-d30',s.d30);set('gs-d1m',s.d1m);set('gs-d3m',s.d3m);set('gs-d5m',s.d5m);
+  set('gs-lock',s.lock);
+}
+async function saveGameSettings(){
+  const gv=(id,def)=>parseFloat(document.getElementById(id)?.value)||def;
+  const iv=(id,def)=>parseInt(document.getElementById(id)?.value)||def;
+  const sv=(id,def)=>(document.getElementById(id)?.value||def).trim();
+  const s={
+    upi:sv('gs-upi','jatin212009@fam'),
+    upiname:sv('gs-upiname','WALLTER Game'),
+    qrimg:sv('gs-qrimg',''),
+    green:gv('gs-green',1.7),red:gv('gs-red',1.7),violet:gv('gs-violet',4.5),
+    num:gv('gs-num',9),bs:gv('gs-bs',1.7),minbet:gv('gs-minbet',10),
+    wg:iv('gs-wg',3),wr:iv('gs-wr',3),wv:iv('gs-wv',1),
+    d30:iv('gs-d30',30),d1m:iv('gs-d1m',60),d3m:iv('gs-d3m',180),d5m:iv('gs-d5m',300),
+    lock:iv('gs-lock',5),
+  };
+  await fbAdmin.saveSettings(s);
+  notify('✅ Game settings saved!','success');
+}
+
+// ═══════════ USERS ═══════════
+let editingUser = null;
+
+async function renderUsers(){
+  const users=await fbAdmin.getAllUsers();
+  const q=(document.getElementById('userSearch')?.value||'').toLowerCase();
+  const filtered=q?users.filter(u=>(u.name||'').toLowerCase().includes(q)||(u.mobile||u.uid||'').includes(q)):users;
+  document.getElementById('userCount').textContent=`${filtered.length} of ${users.length} users`;
+  if(!filtered.length){document.getElementById('usersTableWrap').innerHTML='<div style="padding:28px;text-align:center;color:var(--muted)">No users found</div>';return;}
+  document.getElementById('usersTableWrap').innerHTML=`
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>User</th><th>Mobile/ID</th><th>Deposit</th><th>Winnings</th><th>Bonus</th><th>Total</th><th>Actions</th></tr></thead>
+      <tbody>${filtered.map(u=>{
+        const uid=u.uid||u.mobile;
+        const total=(u.wallet?.dep||0)+(u.wallet?.win||0)+(u.wallet?.bonus||0);
+        return `<tr>
+          <td><div style="font-weight:700">${u.name||'-'}</div><div style="font-size:.72rem;color:var(--muted)">${u.age?'Age: '+u.age:''}</div></td>
+          <td style="font-family:monospace;font-size:.82rem">${u.mobile||uid}</td>
+          <td style="color:var(--accent);font-family:monospace">₹${(u.wallet?.dep||0).toFixed(2)}</td>
+          <td style="color:var(--green);font-family:monospace">₹${(u.wallet?.win||0).toFixed(2)}</td>
+          <td style="color:var(--yellow);font-family:monospace">₹${(u.wallet?.bonus||0).toFixed(2)}</td>
+          <td style="font-family:monospace;font-weight:800">₹${total.toFixed(2)}</td>
+          <td><div class="user-row-actions">
+            <button class="btn btn-primary btn-sm" onclick="openEditUser('${uid}')">✏️ Edit</button>
+            <button class="btn btn-danger btn-sm" onclick="confirmDeleteUser('${uid}')">🗑️</button>
+          </div></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>`;
+}
+
+async function openEditUser(uid){
+  const u=await fbAdmin.getUser(uid);
+  if(!u)return;
+  editingUser=uid;
+  document.getElementById('euName').textContent=(u.name||uid)+' ('+uid+')';
+  document.getElementById('eu-dep').value=u.wallet?.dep||0;
+  document.getElementById('eu-win').value=u.wallet?.win||0;
+  document.getElementById('eu-bon').value=u.wallet?.bonus||0;
+  document.getElementById('eu-pw').value='';
+  document.getElementById('eu-txnote').value='';
+  document.getElementById('editUserModal').style.display='flex';
+}
+function closeEditUser(){document.getElementById('editUserModal').style.display='none';editingUser=null;}
+
+async function saveEditUser(){
+  if(!editingUser)return;
+  const u=await fbAdmin.getUser(editingUser);
+  if(!u)return;
+  const newDep=parseFloat(document.getElementById('eu-dep').value)||0;
+  const newWin=parseFloat(document.getElementById('eu-win').value)||0;
+  const newBon=parseFloat(document.getElementById('eu-bon').value)||0;
+  const newPw=document.getElementById('eu-pw').value;
+  const note=document.getElementById('eu-txnote').value||'Admin adjustment';
+  const diff=(newDep+newWin+newBon)-((u.wallet?.dep||0)+(u.wallet?.win||0)+(u.wallet?.bonus||0));
+  const update={
+    wallet:{dep:newDep,win:newWin,bonus:newBon},
+    tx:[{d:'[Admin] '+note,a:diff,t:diff>=0?1:-1,ts:Date.now()},...(u.tx||[])].slice(0,50),
+    updatedAt:Date.now()
+  };
+  if(newPw) update.pw=btoa(newPw);
+  await fbAdmin.saveUser(editingUser,update);
+  notify('✅ User updated: '+(u.name||editingUser),'success');
+  closeEditUser(); renderUsers(); renderDashStats();
+}
+
+async function confirmDeleteUser(uid){
+  if(confirm('⚠️ Delete user "'+uid+'"? Cannot be undone!')){
+    await fbAdmin.deleteUser(uid);
+    notify('🗑️ User deleted','info');
+    renderUsers(); renderDashStats();
+  }
+}
+async function deleteUser(){
+  if(editingUser&&confirm('⚠️ Delete this user? Cannot be undone!')){
+    await fbAdmin.deleteUser(editingUser);
+    notify('🗑️ User deleted','info');
+    closeEditUser(); renderUsers(); renderDashStats();
+  }
+}
+
+// ═══════════ DEPOSITS ═══════════
+async function populateUserDropdowns(){
+  const users=await fbAdmin.getAllUsers();
+  const opts=users.map(u=>`<option value="${u.uid||u.mobile}">${u.name} (${u.mobile||u.uid})</option>`).join('');
+  ['dep-user','wdm-user'].forEach(id=>{const el=document.getElementById(id);if(el)el.innerHTML=opts||'<option>No users</option>';});
+}
+
+async function renderDeposits(){
+  const pendingEl=document.getElementById('pendingDepList');
+  const cntEl=document.getElementById('pendingDepCount');
+  const listEl=document.getElementById('depositList');
+
+  // Fetch all requests from withdrawals collection
+  const allReqs=await fbAdmin.getWithdrawals();
+  const depReqs=allReqs.filter(r=>r.type==='deposit');
+  const pending=depReqs.filter(r=>r.status==='pending');
+  if(cntEl) cntEl.textContent=pending.length+' Pending';
+
+  // — Pending UPI deposit requests —
+  if(pendingEl){
+    if(!pending.length){
+      pendingEl.innerHTML='<div style="color:var(--muted);padding:8px;font-size:.85rem">✅ No pending deposit requests</div>';
+    } else {
+      pendingEl.innerHTML=pending.map(r=>`
+        <div style="background:rgba(255,214,0,.04);border:1px solid rgba(255,214,0,.2);border-radius:12px;padding:14px 16px;margin-bottom:10px">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div>
+              <div style="font-weight:800;font-size:.95rem">👤 ${r.userName||r.userId}</div>
+              <div style="font-size:.74rem;color:var(--muted);margin-top:2px">${r.userId} · ${r.ts?new Date(r.ts).toLocaleString():'-'}</div>
+              ${r.upiPaid?`<div style="font-size:.76rem;margin-top:4px;color:#29b6f6">📱 Paid to: <b>${r.upiPaid}</b></div>`:''}
+              ${r.utr?`<div style="font-size:.76rem;color:#ffd600;margin-top:2px">🔖 UTR: <b>${r.utr}</b></div>`:''}
+            </div>
+            <div style="text-align:right;flex-shrink:0">
+              <div style="font-size:1.4rem;font-weight:900;color:#69f0ae">₹${r.amount}</div>
+              <span class="badge pending">⏳ Pending</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn btn-success" style="flex:1" onclick="approveDeposit('${r.id}','${r.userId}',${r.amount})">✅ Verify &amp; Approve</button>
+            <button class="btn btn-danger btn-sm" onclick="rejectDeposit('${r.id}','${r.userId}',${r.amount})">❌ Reject</button>
+          </div>
+        </div>`).join('');
+    }
+  }
+
+  // — All deposit transactions —
+  if(!listEl) return;
+  const users=await fbAdmin.getAllUsers();
+  let allTx=[];
+  users.forEach(u=>{
+    (u.tx||[])
+      .filter(t=>t.t===1 && t.a>0 && !t.pending)
+      .forEach(t=>allTx.push({...t,user:u.name,mobile:u.mobile||u.uid}));
+  });
+  allTx.sort((a,b)=>(b.ts||0)-(a.ts||0));
+  if(!allTx.length){listEl.innerHTML='<div style="color:var(--muted);padding:16px">No deposit transactions yet</div>';return;}
+  listEl.innerHTML=`<div class="tbl-wrap"><table>
+    <thead><tr><th>User</th><th>Amount</th><th>Description</th><th>Time</th></tr></thead>
+    <tbody>${allTx.slice(0,40).map(t=>`<tr>
+      <td><div style="font-weight:700">${t.user}</div><div style="font-size:.7rem;color:var(--muted)">${t.mobile}</div></td>
+      <td><span style="color:var(--green);font-family:monospace;font-weight:800">+₹${t.a}</span></td>
+      <td style="font-size:.82rem">${t.d}</td>
+      <td style="font-size:.75rem;color:var(--muted)">${t.ts?new Date(t.ts).toLocaleString():'-'}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+async function approveDeposit(reqId, userId, amount){
+  if(!confirm(`✅ Approve ₹${amount} deposit for ${userId}?\nMake sure you have received the payment in your UPI app first!`)) return;
+  try {
+    const u=await fbAdmin.getUser(userId);
+    if(!u){notify('❌ User not found','error');return;}
+    // Credit wallet.dep
+    const wallet={...u.wallet, dep:(u.wallet?.dep||0)+amount};
+    // Clean pending tx and add credit
+    const cleanTx=(u.tx||[]).filter(t=>!t.pending);
+    const newTx=[{d:`💳 Deposit Approved ₹${amount}`,a:amount,t:1,ts:Date.now()},...cleanTx].slice(0,50);
+    await fbAdmin.saveUser(userId,{wallet,tx:newTx,updatedAt:Date.now()});
+    await fbAdmin.updateWithdrawal(reqId,{status:'approved',approvedAt:Date.now()});
+    notify(`✅ ₹${amount} credited to ${u.name||userId}!`,'success');
+    renderDeposits(); renderDashStats();
+  } catch(e){notify('❌ Error: '+e.message,'error');}
+}
+
+async function rejectDeposit(reqId, userId, amount){
+  if(!confirm(`❌ Reject ₹${amount} deposit request from ${userId}?`)) return;
+  // Remove pending tx from user
+  const u=await fbAdmin.getUser(userId);
+  if(u){
+    const cleanTx=(u.tx||[]).filter(t=>!t.pending);
+    await fbAdmin.saveUser(userId,{tx:cleanTx,updatedAt:Date.now()});
+  }
+  await fbAdmin.updateWithdrawal(reqId,{status:'rejected',rejectedAt:Date.now()});
+  notify('❌ Deposit request rejected','info');
+  renderDeposits();
+}
+
+async function doManualDeposit(){
+  const uid=document.getElementById('dep-user').value;
+  const amt=parseFloat(document.getElementById('dep-amt').value)||0;
+  const type=document.getElementById('dep-type').value;
+  const note=document.getElementById('dep-note').value||'Manual deposit by admin';
+  if(!uid){notify('⚠️ Select a user','error');return;}
+  if(amt<=0){notify('⚠️ Enter valid amount','error');return;}
+  const u=await fbAdmin.getUser(uid);
+  if(!u){notify('❌ User not found','error');return;}
+  const wallet={...u.wallet,[type]:(u.wallet[type]||0)+amt};
+  const tx=[{d:'[Admin] '+note,a:amt,t:1,ts:Date.now()},...(u.tx||[])].slice(0,50);
+  await fbAdmin.saveUser(uid,{wallet,tx,updatedAt:Date.now()});
+  notify(`✅ ₹${amt} credited to ${u.name}`,'success');
+  document.getElementById('dep-amt').value='';
+  document.getElementById('dep-note').value='';
+  renderDeposits(); renderDashStats();
+}
+
+// ═══════════ WITHDRAWALS ═══════════
+async function renderWithdrawals(){
+  const el=document.getElementById('withdrawalList');
+  if(!el)return;
+  const allReqs=await fbAdmin.getWithdrawals();
+  // Only show withdrawal requests (not deposit type)
+  const wdReqs=allReqs.filter(r=>r.type!=='deposit');
+  const pending=wdReqs.filter(r=>r.status==='pending');
+  const pc=document.getElementById('pendingCount');
+  if(pc)pc.textContent=pending.length+' Pending';
+
+  let html='';
+  if(pending.length){
+    html+=`<div class="card"><div class="card-title"><span>⏳</span> Pending Requests</div>`;
+    html+=pending.map(r=>`<div class="wd-req-card">
+      <div class="wr-info">
+        <div class="wr-name">${r.userName||r.userId}</div>
+        <div class="wr-detail">Method: ${r.method||'UPI'} · ${r.upiId||r.bankAccount||'-'}</div>
+        <div class="wr-detail" style="color:var(--muted);font-size:.72rem">${r.ts?new Date(r.ts).toLocaleString():'-'}</div>
+      </div>
+      <div class="wr-amt">₹${r.amount}</div>
+      <div class="wr-actions">
+        <button class="btn btn-success btn-sm" onclick="approveWd('${r.id}')">✅ Approve</button>
+        <button class="btn btn-danger btn-sm" onclick="rejectWd('${r.id}','${r.userId}',${r.amount})">❌ Reject</button>
+      </div>
+    </div>`).join('');
+    html+='</div>';
+  }
+
+  const users=await fbAdmin.getAllUsers();
+  let wdTxs=[];
+  users.forEach(u=>{(u.tx||[]).filter(t=>t.t===-1&&(t.d||'').includes('Withdrawal')).forEach(t=>wdTxs.push({...t,user:u.name,mobile:u.mobile||u.uid}));});
+  wdTxs.sort((a,b)=>(b.ts||0)-(a.ts||0));
+  html+=`<div class="card"><div class="card-title"><span>📋</span> All Withdrawal Transactions</div>`;
+  if(!wdTxs.length)html+='<div style="color:var(--muted)">No withdrawals yet</div>';
+  else html+=`<div class="tbl-wrap"><table><thead><tr><th>User</th><th>Amount</th><th>Description</th><th>Time</th></tr></thead><tbody>
+    ${wdTxs.slice(0,30).map(t=>`<tr>
+      <td><div style="font-weight:700">${t.user}</div><div style="font-size:.7rem;color:var(--muted)">${t.mobile}</div></td>
+      <td><span style="color:var(--red);font-family:monospace;font-weight:800">-₹${Math.abs(t.a)}</span></td>
+      <td style="font-size:.82rem">${t.d}</td>
+      <td style="font-size:.75rem;color:var(--muted)">${t.ts?new Date(t.ts).toLocaleString():'-'}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+  html+='</div>';
+  el.innerHTML=html;
+}
+
+async function approveWd(id){
+  await fbAdmin.updateWithdrawal(id,{status:'approved',approvedAt:Date.now()});
+  notify('✅ Withdrawal approved','success');
+  renderWithdrawals();
+}
+async function rejectWd(id,userId,amount){
+  // Refund to user
+  const u=await fbAdmin.getUser(userId);
+  if(u){
+    const wallet={...u.wallet,win:(u.wallet.win||0)+amount};
+    const tx=[{d:'[Admin] Withdrawal rejected - refunded',a:amount,t:1,ts:Date.now()},...(u.tx||[])].slice(0,50);
+    await fbAdmin.saveUser(userId,{wallet,tx,updatedAt:Date.now()});
+  }
+  await fbAdmin.updateWithdrawal(id,{status:'rejected',rejectedAt:Date.now()});
+  notify('❌ Withdrawal rejected & refunded','info');
+  renderWithdrawals();
+}
+
+async function doManualDeduct(){
+  const uid=document.getElementById('wdm-user').value;
+  const amt=parseFloat(document.getElementById('wdm-amt').value)||0;
+  const type=document.getElementById('wdm-type').value;
+  const note=document.getElementById('wdm-note').value||'Manual deduction by admin';
+  if(!uid){notify('⚠️ Select a user','error');return;}
+  if(amt<=0){notify('⚠️ Enter valid amount','error');return;}
+  const u=await fbAdmin.getUser(uid);
+  if(!u){notify('❌ User not found','error');return;}
+  if((u.wallet[type]||0)<amt){notify('⚠️ Insufficient balance in '+type+' wallet','error');return;}
+  const wallet={...u.wallet,[type]:(u.wallet[type]||0)-amt};
+  const tx=[{d:'[Admin Deduct] '+note,a:-amt,t:-1,ts:Date.now()},...(u.tx||[])].slice(0,50);
+  await fbAdmin.saveUser(uid,{wallet,tx,updatedAt:Date.now()});
+  notify(`✅ ₹${amt} deducted from ${u.name}`,'success');
+  document.getElementById('wdm-amt').value='';
+  renderWithdrawals(); renderDashStats();
+}
+
+// ═══════════ GAME HISTORY ═══════════
+async function renderGameHistory(){
+  const mode=document.getElementById('ghMode')?.value||'30sec';
+  const hist=await fbAdmin.getGameHistory(mode,50);
+  const el=document.getElementById('gameHistTable');
+  if(!el)return;
+  if(!hist.length){el.innerHTML='<div style="padding:20px;color:var(--muted)">No history for this mode yet</div>';return;}
+  el.innerHTML=`<div class="tbl-wrap"><table>
+    <thead><tr><th>Period</th><th>Number</th><th>Color</th><th>Big/Small</th></tr></thead>
+    <tbody>${hist.map(h=>`<tr>
+      <td style="font-family:monospace;font-size:.8rem">${h.period}</td>
+      <td><div style="width:28px;height:28px;border-radius:50%;background:${NUM_BG_ADMIN[h.num]};display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:.85rem">${h.num}</div></td>
+      <td><span class="badge ${h.color==='Green'?'green':h.color==='Red'?'red':'violet'}">${h.color}</span></td>
+      <td><span class="badge ${h.bigsmall==='Big'?'blue':'pending'}">${h.bigsmall}</span></td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+// ═══════════ BET HISTORY ═══════════
+async function renderBetHistory(){
+  const mode=document.getElementById('bhMode')?.value||'30sec';
+  const allBets=await fbAdmin.getAllBets(mode,60);
+  const el=document.getElementById('betHistTable');
+  if(!el)return;
+  if(!allBets.length){el.innerHTML='<div style="padding:20px;color:var(--muted)">No bets for this mode</div>';return;}
+  const COLOR_HEX_A={Green:'#43a047',Red:'#e53935',Violet:'#9c27b0'};
+  el.innerHTML=`<div class="tbl-wrap"><table>
+    <thead><tr><th>User</th><th>Period</th><th>Bet</th><th>Amount</th><th>Result</th><th>P&L</th></tr></thead>
+    <tbody>${allBets.map(h=>`<tr>
+      <td><div style="font-weight:700;font-size:.85rem">${h.user}</div><div style="font-size:.7rem;color:var(--muted)">${h.mobile}</div></td>
+      <td style="font-family:monospace;font-size:.78rem">${h.period}</td>
+      <td style="font-size:.85rem;font-weight:700">${h.bet}</td>
+      <td style="font-family:monospace">₹${h.amt}</td>
+      <td><div style="display:flex;align-items:center;gap:6px">
+        <div style="width:22px;height:22px;border-radius:50%;background:${NUM_BG_ADMIN[h.num]};display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:.7rem">${h.num}</div>
+        <span style="font-size:.78rem;color:${COLOR_HEX_A[h.color]||'#888'}">${h.color}</span>
+      </div></td>
+      <td><span style="font-family:monospace;font-weight:800;color:${h.won?'#69f0ae':'#ff5252'}">${h.won?'+':''} ₹${Math.abs(h.pnl)}</span></td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+// ═══════════ ANNOUNCEMENTS ═══════════
+async function loadNotice(){
+  const n=await fbAdmin.getNotice();
+  const el=document.getElementById('noticeText');
+  if(el)el.value=n;
+  const cn=document.getElementById('currentNotice');
+  if(cn)cn.textContent=n||'(none)';
+}
+async function saveNotice(){
+  const txt=document.getElementById('noticeText').value;
+  await fbAdmin.saveNotice(txt);
+  document.getElementById('currentNotice').textContent=txt||'(none)';
+  notify('📢 Notice updated!','success');
+}
+async function giveBonusAll(){
+  const amt=parseFloat(document.getElementById('bonusAmt').value)||0;
+  const type=document.getElementById('bonusType').value;
+  const msg=document.getElementById('bonusMsg').value||'Admin bonus';
+  if(amt<=0){notify('⚠️ Enter valid amount','error');return;}
+  const users=await fbAdmin.getAllUsers();
+  let count=0;
+  await Promise.all(users.map(async u=>{
+    const uid=u.uid||u.mobile;
+    const wallet={...u.wallet,[type]:(u.wallet[type]||0)+amt};
+    const tx=[{d:'[Admin] '+msg,a:amt,t:1,ts:Date.now()},...(u.tx||[])].slice(0,50);
+    await fbAdmin.saveUser(uid,{wallet,tx,updatedAt:Date.now()});
+    count++;
+  }));
+  notify(`🎁 ₹${amt} given to ${count} users!`,'success');
+  renderDashStats();
+}
+
+// ═══════════ SETTINGS ═══════════
+function changeAdminPw(){
+  const cur=document.getElementById('set-curpw').value;
+  const nw=document.getElementById('set-newpw').value;
+  const creds=fbAdmin.getAdminCreds();
+  if(cur!==creds.pass){notify('❌ Current password wrong','error');return;}
+  if(nw.length<4){notify('⚠️ New password too short','error');return;}
+  creds.pass=nw;
+  fbAdmin.setAdminCreds(creds);
+  notify('✅ Admin password updated!','success');
+  document.getElementById('set-curpw').value='';
+  document.getElementById('set-newpw').value='';
+}
+async function loadMaintenance(){
+  const on=await fbAdmin.getMaint();
+  document.getElementById('maintenanceToggle').checked=on;
+  document.getElementById('maintStatus').textContent=on?'🔴 ON':'🟢 OFF';
+}
+async function toggleMaintenance(){
+  const on=document.getElementById('maintenanceToggle').checked;
+  await fbAdmin.setMaint(on);
+  document.getElementById('maintStatus').textContent=on?'🔴 ON':'🟢 OFF';
+  notify(on?'🛠️ Maintenance mode ON':'✅ Maintenance mode OFF',on?'info':'success');
+}
+async function clearAllGameHistory(){
+  if(!confirm('Clear ALL game history for all modes?'))return;
+  // Note: Firestore subcollection deletion requires batch — just notify user for now
+  notify('⚠️ Use Firebase Console to bulk-delete game history','info');
+}
+async function clearAllBetHistory(){
+  if(!confirm('Clear ALL bet history?'))return;
+  notify('⚠️ Use Firebase Console to bulk-delete bet history','info');
+}
+async function exportData(){
+  const users=await fbAdmin.getAllUsers();
+  const settings=await fbAdmin.getSettings();
+  const forced=await fbAdmin.getForced();
+  const wdRequests=await fbAdmin.getWithdrawals();
+  const notice=await fbAdmin.getNotice();
+  const data={users,settings,forced,wdRequests,notice,exported:new Date().toISOString()};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='wallter_export_'+Date.now()+'.json';
+  a.click();
+  notify('📥 Data exported!','success');
+}
+</script>
+</body>
+</html>
